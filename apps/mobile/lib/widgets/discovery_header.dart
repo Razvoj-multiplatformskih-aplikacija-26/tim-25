@@ -20,7 +20,7 @@ class DiscoveryHeader extends StatelessWidget {
   final bool hasNotification;
   final ValueChanged<String> onSearch;
   final TextEditingController searchController;
-  final SalonSort sort;
+  final SalonSort? sort;
   final ValueChanged<SalonSort> onSort;
 
   @override

@@ -13,9 +13,19 @@ final class RemoteAuthRepository implements AuthRepository {
   @override
   Future<Result<AuthSession?>> restore() async {
     try {
+      final sessionStorage = storage;
+      AuthSession? rememberedSession;
       if (!transport.usesCookies) {
-        transport.token = await storage?.read();
+        transport.token = await sessionStorage?.read();
         if (transport.token == null) return const Success(null);
+        if (sessionStorage is OfflineSessionStorage) {
+          rememberedSession = await sessionStorage.readSession();
+          if (rememberedSession != null &&
+              !rememberedSession.expiresAt.isAfter(DateTime.now())) {
+            await forget();
+            return const Failure(SessionExpired());
+          }
+        }
       }
       final result = await transport.request('GET', sessionPath);
       if (result case Failure(:final error)) {
@@ -25,6 +35,15 @@ final class RemoteAuthRepository implements AuthRepository {
           return hadSession
               ? const Failure(SessionExpired())
               : const Success(null);
+        }
+        if (error is RepositoryUnavailable &&
+            rememberedSession != null &&
+            canUseApplication(rememberedSession.user, role)) {
+          if (!rememberedSession.expiresAt.isAfter(DateTime.now())) {
+            await forget();
+            return const Failure(SessionExpired());
+          }
+          return Success(rememberedSession);
         }
         return Failure(error);
       }
@@ -66,30 +85,44 @@ final class RemoteAuthRepository implements AuthRepository {
         await forget();
         return const Failure(SessionExpired());
       }
+      final session = AuthSession(user: user, expiresAt: expires);
       transport.csrf = dto.csrf;
       if (transport.usesCookies) {
         transport.markSession(true);
       } else {
         final token = dto.token;
-        if (token == null || storage == null)
+        final sessionStorage = storage;
+        if (token == null || sessionStorage == null) {
           return const Failure(RepositoryUnavailable());
+        }
         transport.token = token;
-        await storage!.write(token);
+        if (sessionStorage is OfflineSessionStorage) {
+          await sessionStorage.writeSession(token, session);
+        } else {
+          await sessionStorage.write(token);
+        }
       }
-      return Success(AuthSession(user: user, expiresAt: expires));
+      return Success(session);
     } catch (_) {
       return const Failure(RepositoryUnavailable());
     }
   }
 
   @override
-  Future<Result<void>> logout() async {
+  Future<Result<LogoutOutcome>> logout() async {
     final result = await transport.request('POST', logoutPath, body: const {});
-    if (result case Failure(:final error) when error is! SessionExpired) {
+    final localOnly =
+        result is Failure<Json> &&
+        result.error is RepositoryUnavailable &&
+        storage is OfflineSessionStorage;
+    if (result case Failure(:final error)
+        when error is! SessionExpired && !localOnly) {
       return Failure(error);
     }
     await forget();
-    return const Success(null);
+    return Success(
+      localOnly ? LogoutOutcome.localOnly : LogoutOutcome.serverReached,
+    );
   }
 
   @override

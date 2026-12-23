@@ -29,6 +29,12 @@ QueueSnapshot demoSeed() {
         'Glavna 12',
         'Bulevar umetnosti 8',
       ][i],
+      location: const [
+        GeoPoint(44.8241, 20.4591),
+        GeoPoint(44.8048, 20.4693),
+        GeoPoint(44.8452, 20.4099),
+        GeoPoint(44.8192, 20.4152),
+      ][i],
       hours: OpeningHours(
         weekdays: [1, 2, 3, 4, 5, 6],
         opensAtMinute: 540,

@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:domain/domain.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frizeraj_location/frizeraj_location.dart';
 import 'package:mobile/app.dart';
 import 'package:mobile/widgets/discovery_salon_card.dart';
 import 'package:use_cases/use_cases.dart';
@@ -7,6 +11,7 @@ import 'package:use_cases/use_cases.dart';
 Future<void> openHome(
   WidgetTester tester, {
   Size size = const Size(390, 844),
+  SalonLocation salonLocation = const UnsupportedSalonLocation(),
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -16,6 +21,7 @@ Future<void> openHome(
     FrizerajMobile(
       minimumSplashDuration: Duration.zero,
       initialLocation: '/',
+      salonLocation: salonLocation,
       repository: MemoryQueueStore(
         seed: demoSeed(),
         clock: demoClock,
@@ -26,7 +32,74 @@ Future<void> openHome(
   await tester.pumpAndSettle();
 }
 
+class _TestLocation implements SalonLocation {
+  _TestLocation(this.result);
+
+  final Future<LocationResult> result;
+  int requests = 0;
+
+  @override
+  Future<LocationResult> currentLocation() {
+    requests++;
+    return result;
+  }
+}
+
 void main() {
+  testWidgets('Najbliži traži lokaciju na dodir i menja redosled salona', (
+    tester,
+  ) async {
+    final location = _TestLocation(
+      Future.value(const LocationFound(GeoPoint(44.8452, 20.4099))),
+    );
+    await openHome(tester, salonLocation: location);
+    expect(location.requests, 0);
+    await tester.tap(find.text('Najbliži'));
+    await tester.pumpAndSettle();
+    expect(location.requests, 1);
+    final salons = tester.widgetList<DiscoverySalonCard>(
+      find.byType(DiscoverySalonCard),
+    );
+    expect(salons.take(2).map((card) => card.salon.id.value), ['s2', 's3']);
+  });
+
+  testWidgets('Pretraga radi dok se traži lokacija i posle odbijanja', (
+    tester,
+  ) async {
+    final pending = Completer<LocationResult>();
+    final location = _TestLocation(pending.future);
+    await openHome(tester, salonLocation: location);
+    await tester.tap(find.text('Najbliži'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tražimo tvoju lokaciju…'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'njegoseva');
+    await tester.pumpAndSettle();
+    expect(find.text('Studio Vračar'), findsOneWidget);
+    pending.complete(LocationFailure.permissionDenied);
+    await tester.pumpAndSettle();
+    expect(find.text('Dozvola za lokaciju je odbijena.'), findsOneWidget);
+    expect(find.text('Studio Vračar'), findsOneWidget);
+    await tester.tap(find.text('Najkraće čekanje'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscoverySalonCard), findsOneWidget);
+    expect(find.text('Studio Vračar'), findsOneWidget);
+    expect(location.requests, 1);
+  });
+
+  testWidgets('Bez native dodatka ostaju lista i pretraga', (tester) async {
+    await openHome(tester, salonLocation: const DeviceSalonLocation());
+    await tester.tap(find.text('Najbliži'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Sortiranje po lokaciji je dostupno na Androidu.'),
+      findsOneWidget,
+    );
+    await tester.enterText(find.byType(TextField), 'glavna');
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscoverySalonCard), findsOneWidget);
+    expect(find.text('Salon Zemun'), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+
   testWidgets('Home pretraga, oba sortiranja i prazan rezultat', (
     tester,
   ) async {

@@ -1,5 +1,6 @@
 import 'package:backoffice/app.dart';
 import 'package:domain/domain.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,9 +99,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    const networkMessage = kIsWeb
+        ? 'Nema veze sa serverom. Proveri vezu i pokušaj ponovo.'
+        : 'Podaci trenutno nisu dostupni. Pokušaj ponovo.';
+    expect(find.text(networkMessage), findsOneWidget);
     expect(find.text('Pokušaj ponovo'), findsOneWidget);
     await tester.tap(find.text('Pokušaj ponovo'));
     await tester.pumpAndSettle();
+    expect(find.text('Frizeri • 8'), findsOneWidget);
+    repo.failNextRequest = true;
+    await tester.tap(find.byTooltip('Osveži (Ctrl+R)'));
+    await tester.pumpAndSettle();
+    expect(find.text(networkMessage), findsOneWidget);
+    await tester.tap(find.text('Pokušaj ponovo'));
+    await tester.pumpAndSettle();
+    expect(find.text(networkMessage), findsNothing);
     expect(find.text('Frizeri • 8'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

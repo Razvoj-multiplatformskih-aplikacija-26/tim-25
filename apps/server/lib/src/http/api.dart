@@ -87,16 +87,27 @@ final class Api {
     );
     app.patch(
       '$entriesPath/:id',
-      _authenticated(
-        (request, session, token) async => _mutation(
+      _authenticated((request, session, token) async {
+        final actor = userFromDto(session.user);
+        final body = await _body(request);
+        final input = TransitionDto.fromJson(body);
+        final keys = request.headers[idempotencyHeader];
+        if (keys == null) {
+          return _mutation(
+            request,
+            await queue.transition(actor, _id(request), input),
+          );
+        }
+        if (keys.length != 1 ||
+            !_operationKey.hasMatch(keys.single) ||
+            input.status != QueueStatus.cancelled.name) {
+          return _error(request, const InvalidRequest());
+        }
+        return _mutation(
           request,
-          await queue.transition(
-            userFromDto(session.user),
-            _id(request),
-            TransitionDto.fromJson(await _body(request)),
-          ),
-        ),
-      ),
+          await queue.cancelOnce(actor, _id(request), input, keys.single, body),
+        );
+      }),
     );
     app.patch(
       '$barbersPath/:id',
@@ -210,6 +221,7 @@ final class Api {
   }
 
   static String _id(Request request) => request.rawPathParameters[#id]!;
+  static final _operationKey = RegExp(r'^[a-zA-Z0-9_-]{1,128}$');
   static String? _header(Request request, String name) =>
       request.headers[name]?.firstOrNull;
   static String _cookieToken(Request request) {
@@ -234,7 +246,9 @@ final class Api {
     if (_header(request, 'origin') == origin) ...{
       'access-control-allow-origin': [origin],
       'access-control-allow-credentials': ['true'],
-      'access-control-allow-headers': ['content-type, x-csrf-token'],
+      'access-control-allow-headers': [
+        'content-type, x-csrf-token, $idempotencyHeader',
+      ],
       'access-control-allow-methods': ['GET, POST, PATCH, OPTIONS'],
     },
   });
@@ -251,7 +265,10 @@ final class Api {
       SessionExpired() || InvalidCredentials() => 401,
       Forbidden() || WrongApplication() => 403,
       NotFound() => 404,
-      Conflict() || ActiveEntryAlreadyExists() => 409,
+      Conflict() ||
+      CancellationTooLate() ||
+      IdempotencyConflict() ||
+      ActiveEntryAlreadyExists() => 409,
       RepositoryUnavailable() => 503,
       InvalidRequest() => 400,
       _ => 422,

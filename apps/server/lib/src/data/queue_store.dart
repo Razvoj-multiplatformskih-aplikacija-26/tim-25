@@ -105,7 +105,7 @@ final class QueueStore {
           now: now,
           note: input.note,
         );
-        if (result is Failure<void>) return result;
+        if (result is Failure<void>) return Failure(result.error);
         await query(
           db,
           '''
@@ -121,33 +121,104 @@ final class QueueStore {
             'note': input.note.trim(),
           },
         );
-        return const Success(null);
+        return const Success(true);
       });
 
-  Future<Result<void>> transition(
+  Future<Result<void>> transition(User actor, String id, TransitionDto input) =>
+      _transaction((db, called) => _transition(db, called, actor, id, input));
+
+  Future<Result<void>> cancelOnce(
     User actor,
     String id,
     TransitionDto input,
-  ) async {
+    String key,
+    Json body,
+  ) => _transaction((db, called) async {
+    final parameters = {
+      'user': actor.id.value,
+      'key': key,
+      'request': jsonEncode({'entryId': id, 'body': body}),
+    };
+    final reserved = await query(db, '''
+      INSERT INTO cancellation_receipts (user_id, operation_key, request)
+      VALUES (@user, @key, CAST(@request AS jsonb))
+      ON CONFLICT (user_id, operation_key) DO NOTHING
+      RETURNING operation_key
+    ''', parameters);
+    if (reserved.isEmpty) {
+      final prior = (await query(db, '''
+        SELECT request = CAST(@request AS jsonb) AS matches, error_json
+        FROM cancellation_receipts WHERE user_id=@user AND operation_key=@key
+      ''', parameters)).single;
+      if (prior['matches'] != true) return const Failure(IdempotencyConflict());
+      final error = prior['error_json'] as String?;
+      return error == null
+          ? const Success(null)
+          : Failure(
+              errorFromDto(ErrorDto.fromJson(jsonObject(jsonDecode(error)))),
+            );
+    }
+
+    final result = await _transition(
+      db,
+      called,
+      actor,
+      id,
+      input,
+      queuedCancellation: true,
+    );
+    if (result case Failure(:final error)) {
+      await query(
+        db,
+        '''
+        UPDATE cancellation_receipts SET error_json=@error
+        WHERE user_id=@user AND operation_key=@key
+      ''',
+        {
+          'user': actor.id.value,
+          'key': key,
+          'error': jsonEncode(errorToDto(error).toJson()),
+        },
+      );
+    }
+    return result;
+  });
+
+  Future<Result<void>> _transition(
+    Session db,
+    List<QueueEntry> called,
+    User actor,
+    String id,
+    TransitionDto input, {
+    bool queuedCancellation = false,
+  }) async {
     final target = QueueStatus.values.byName(input.status);
     final rows = await query(
-      pool,
+      db,
       'SELECT salon_id FROM queue_entries WHERE id=@id',
       {'id': id},
     );
     if (rows.isEmpty) return const Failure(NotFound());
-    return _change(rows.single['salon_id'] as String, (db, snapshot) async {
+    return _applyChange(db, called, rows.single['salon_id'] as String, (
+      snapshot,
+    ) async {
       final entry = snapshot.entries
           .where((entry) => entry.id.value == id)
           .firstOrNull;
       if (entry == null) return const Failure(NotFound());
       final validation = validateTransition(entry, target, actor);
-      if (validation is Failure<void> && validation.error is Forbidden)
-        return validation;
+      if (validation is Failure<void> && validation.error is Forbidden) {
+        return Failure(validation.error);
+      }
+      if (queuedCancellation && target == QueueStatus.cancelled) {
+        if (entry.status == QueueStatus.cancelled) return const Success(false);
+        if (validation is Failure<void>)
+          return Failure(CancellationTooLate(entry));
+      }
       if (entry.revision != input.revision) return const Failure(Conflict());
-      if (validation is Failure<void>) return validation;
+      if (validation is Failure<void>) return Failure(validation.error);
       await _update(db, entry.transitioned(target));
-      return const Success(null);
+      return const Success(true);
     });
   }
 
@@ -169,37 +240,57 @@ final class QueueStore {
         'value': value.name,
         'id': id,
       });
-      return const Success(null);
+      return const Success(true);
     });
   }
 
   Future<Result<void>> _change(
     String salonId,
-    Future<Result<void>> Function(Session, QueueSnapshot) operation,
+    Future<Result<bool>> Function(Session, QueueSnapshot) operation,
+  ) => _transaction(
+    (db, called) => _applyChange(
+      db,
+      called,
+      salonId,
+      (snapshot) => operation(db, snapshot),
+    ),
+  );
+
+  Future<Result<void>> _applyChange(
+    Session db,
+    List<QueueEntry> called,
+    String salonId,
+    Future<Result<bool>> Function(QueueSnapshot) operation,
+  ) async {
+    final locked = await query(
+      db,
+      'SELECT id FROM salons WHERE id=@id FOR UPDATE',
+      {'id': salonId},
+    );
+    if (locked.isEmpty) return const Failure(NotFound());
+    final previous = await _snapshot(db, salon: salonId);
+    final result = await operation(previous);
+    if (result case Failure(:final error)) return Failure(error);
+    if (result case Success(value: false)) return const Success(null);
+
+    final current = await _snapshot(db, salon: salonId);
+    final assigned = assignAvailableBarbers(current);
+    for (var index = 0; index < assigned.entries.length; index++) {
+      final entry = assigned.entries[index];
+      if (entry.revision != current.entries[index].revision) {
+        await _update(db, entry);
+        called.add(entry);
+      }
+    }
+    return const Success(null);
+  }
+
+  Future<Result<void>> _transaction(
+    Future<Result<void>> Function(Session, List<QueueEntry>) run,
   ) async {
     final called = <QueueEntry>[];
     final result = await pool.runTx(
-      (db) async {
-        final locked = await query(
-          db,
-          'SELECT id FROM salons WHERE id=@id FOR UPDATE',
-          {'id': salonId},
-        );
-        if (locked.isEmpty) return const Failure<void>(NotFound());
-        final previous = await _snapshot(db, salon: salonId);
-        final result = await operation(db, previous);
-        if (result is Failure<void>) return result;
-        final current = await _snapshot(db, salon: salonId);
-        final assigned = assignAvailableBarbers(current);
-        for (var index = 0; index < assigned.entries.length; index++) {
-          final entry = assigned.entries[index];
-          if (entry.revision != current.entries[index].revision) {
-            await _update(db, entry);
-            called.add(entry);
-          }
-        }
-        return result;
-      },
+      (db) => run(db, called),
       settings: TransactionSettings(
         isolationLevel: IsolationLevel.readCommitted,
       ),
