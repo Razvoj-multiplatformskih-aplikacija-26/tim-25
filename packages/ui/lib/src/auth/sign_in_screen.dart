@@ -74,6 +74,19 @@ final class _SignInScreenState extends State<SignInScreen> {
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     const SizedBox(height: 28),
+                    if (state.signedOutOffline) ...[
+                      Semantics(
+                        liveRegion: true,
+                        child: const Text(
+                          'Odjavljen si bez veze sa serverom. '
+                          'Ako imaš neposlata otkazivanja, ostaju sačuvana. '
+                          'Biće poslata kada se ponovo prijaviš na isti nalog '
+                          'i veza bude dostupna.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     TextFormField(
                       controller: _username,
                       enabled: !state.busy,

@@ -32,11 +32,13 @@ final class AuthState {
     this.busy = false,
     this.error,
     this.restoreFailed = false,
+    this.signedOutOffline = false,
   });
   final AuthSession? session;
   final bool busy;
   final DomainError? error;
   final bool restoreFailed;
+  final bool signedOutOffline;
 }
 
 final class AuthBloc extends Bloc<AuthEvent, AuthState> {
@@ -81,8 +83,11 @@ final class AuthBloc extends Bloc<AuthEvent, AuthState> {
           if (current == null) return;
           emit(AuthState(session: current, busy: true));
           switch (await repository.logout()) {
-            case Success():
-              _present(null, emit);
+            case Success(:final value):
+              _expiry?.cancel();
+              emit(
+                AuthState(signedOutOffline: value == LogoutOutcome.localOnly),
+              );
             case Failure(:final error):
               emit(AuthState(session: current, error: error));
           }

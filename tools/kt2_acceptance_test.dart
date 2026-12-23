@@ -333,7 +333,10 @@ void main() {
           'boris',
         ),
       );
-      expect(await restoreAuth.logout(), isA<Success<void>>());
+      expect(
+        (await restoreAuth.logout() as Success<LogoutOutcome>).value,
+        LogoutOutcome.serverReached,
+      );
       expect(tokenStore.token, isNull);
       expect(
         await boris.request('GET', queuePath),

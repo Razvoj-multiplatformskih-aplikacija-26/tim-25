@@ -1,4 +1,5 @@
 import 'identifiers.dart';
+import 'location.dart';
 
 typedef Clock = DateTime Function();
 
@@ -46,11 +47,13 @@ final class Salon {
     required this.name,
     required this.address,
     required this.hours,
+    this.location,
   });
   final SalonId id;
   final String name;
   final String address;
   final OpeningHours hours;
+  final GeoPoint? location;
 }
 
 final class Service {

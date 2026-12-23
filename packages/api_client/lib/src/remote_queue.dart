@@ -4,7 +4,7 @@ import 'package:domain/domain.dart';
 
 import 'transport.dart';
 
-final class RemoteQueueRepository implements QueueRepository {
+final class RemoteQueueRepository implements CancellationSender {
   RemoteQueueRepository(this.transport);
   final RemoteTransport transport;
 
@@ -83,6 +83,23 @@ final class RemoteQueueRepository implements QueueRepository {
     '$entriesPath/${Uri.encodeComponent(entryId.value)}',
     TransitionDto(status: target.name, revision: expectedRevision).toJson(),
   );
+
+  @override
+  Future<Result<void>> sendCancellation(QueuedCancellation operation) async {
+    final response = await transport.request(
+      'PATCH',
+      '$entriesPath/${Uri.encodeComponent(operation.entryId.value)}',
+      body: TransitionDto(
+        status: QueueStatus.cancelled.name,
+        revision: operation.expectedRevision,
+      ).toJson(),
+      idempotencyKey: operation.key,
+    );
+    return switch (response) {
+      Success() => const Success(null),
+      Failure(:final error) => Failure(error),
+    };
+  }
 
   @override
   Future<Result<QueueSnapshot>> setAvailability({

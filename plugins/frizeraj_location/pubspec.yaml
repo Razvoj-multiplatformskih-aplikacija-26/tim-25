@@ -1,0 +1,23 @@
+name: frizeraj_location
+description: Android lokacija za sortiranje salona po udaljenosti.
+publish_to: none
+
+environment:
+  sdk: ^3.13.5
+
+resolution: workspace
+
+dependencies:
+  domain: any
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  pigeon: ^31.1.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: rs.frizeraj.location
+        pluginClass: FrizerajLocationPlugin

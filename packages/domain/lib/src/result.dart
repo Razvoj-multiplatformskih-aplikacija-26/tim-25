@@ -1,3 +1,5 @@
+import 'models.dart';
+
 sealed class Result<T> {
   const Result();
 }
@@ -42,6 +44,16 @@ final class NotFound extends DomainError {
 
 final class Conflict extends DomainError {
   const Conflict();
+}
+
+final class CancellationTooLate extends DomainError {
+  const CancellationTooLate(this.entry);
+
+  final QueueEntry entry;
+}
+
+final class IdempotencyConflict extends DomainError {
+  const IdempotencyConflict();
 }
 
 final class InvalidNote extends DomainError {

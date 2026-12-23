@@ -8,6 +8,7 @@ dev_dependencies:
   api_mapping: any
   api_client: any
   domain: any
+  drift: ^2.36.0
   http: ^1.5.0
   backoffice: any
   flutter:
@@ -35,3 +36,4 @@ workspace:
   - packages/api_mapping
   - packages/api_client
   - apps/server
+  - plugins/frizeraj_location

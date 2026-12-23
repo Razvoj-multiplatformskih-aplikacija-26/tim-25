@@ -20,7 +20,7 @@ Glavni pojam sistema je **prijava u red** za određeni salon i uslugu.
 1. **Uloge.** Klijent pregleda salone, prijavljuje se u red i otkazuje svoju prijavu dok čeka. Osoblje upravlja dostupnošću frizera, početkom i završetkom usluge i nedolaskom klijenata.
 2. **Stanja.** Prijava može biti na čekanju, pozvana, u toku, završena, otkazana ili označena kao nedolazak. Zajednički domen određuje dozvoljene prelaze između stanja.
 3. **Pravila.** Klijent može imati najviše jednu aktivnu prijavu po salonu, prijavljivanje je dozvoljeno tokom radnog vremena, a napomena ima najviše 120 znakova. Automatska dodela bira najranijeg klijenta čiju uslugu slobodan frizer pruža. Server proverava pravila i dodelu uz aktuelne podatke iz baze.
-4. **Rad bez mreže.** U KT3 planirano je lokalno čuvanje zahteva za otkazivanje i slanje po povratku mreže. Server će proveriti aktuelno stanje i moći da odbije otkazivanje ako je klijent u međuvremenu pozvan.
+4. **Rad bez mreže.** Android prikazuje poslednje podatke o sopstvenim prijavama i čuva otkazivanje dok se veza ne vrati. Server proverava aktuelno stanje prijave i vraća razlog kada je otkazivanje odbijeno.
 5. **Posao za osoblje.** Backoffice prikazuje prijave, statuse, detalje i dostupnost frizera na većem ekranu. Osoblje koristi tastaturu i akcije za obradu reda, dok uži prozor prikazuje listu uz očuvan izbor prijave.
 6. **Javni sadržaj.** U KT4 planiran je javni veb sa salonima, uslugama, cenama, radnim vremenom i stanjem reda bez ličnih podataka klijenata. Taj sadržaj dostupan je i bez naloga i ima smisla za indeksiranje u pretraživačima.
 
@@ -100,6 +100,7 @@ packages/ui          tema, ikonice, poruke, splash i zajednički widgeti
 packages/api_contract zahtevi, odgovori i kodovi grešaka
 packages/api_mapping  prevod između API ugovora i domena
 packages/api_client   HTTP klijent i udaljeni repozitorijumi
+plugins/frizeraj_location Android lokacija preko Pigeon ugovora
 ```
 
 Paketi `domain`, `use_cases` i `blocs` su čisti Dart, bez Flutter i platformskih zavisnosti. `blocs` i `use_cases` zavise od domena; aplikacije povezuju repozitorijume, Bloc i interfejs. Ekrani šalju događaje, a validacija i dozvoljene promene stanja nalaze se u domenu.
@@ -137,8 +138,56 @@ flutter test integration_test/kt2_session_test.dart -d emulator-5554
 flutter test integration_test/kt2_session_test.dart -d windows
 ```
 
-## Stanje projekta
+## KT3 — rad bez mreže
 
-**KT2 — server i korisnici.** Klijent vidi svoje prijave, poziciju i zbirno stanje reda. Osoblje vidi i obrađuje prijave salona. Istovremene promene reda zaključavaju isti salon u bazi, nakon čega zajednički domen radi proveru i dodelu. Klijenti na zahtev osvežavaju podatke.
+### Izbor klijenta i podaci
 
-Backoffice podržava izbor strelicama, `Ctrl+Enter` za početak i završetak usluge, `Ctrl+R` za osvežavanje i `Esc` za zatvaranje detalja. Sužavanje prozora menja tabelu u listu uz očuvan izbor. Rad bez mreže i javni veb pripadaju narednim kontrolnim tačkama.
+Rad bez mreže je na Androidu jer klijent nosi telefon dok čeka i može na nekoliko minuta izgubiti signal na putu do salona. Tada i dalje treba da vidi svoju prijavu, uslugu i poslednju poznatu poziciju, a ako odustane, treba da može da zabeleži otkazivanje. Istu prijavu mogu da promene najmanje dva uređaja, klijentov telefon i računar osoblja. Backoffice ostaje vezan za server jer osoblje deli isti red, a dodela sledećeg klijenta zavisi od aktuelne dostupnosti frizera i prijava sa drugih uređaja. Web backoffice pri neuspešnom povezivanju prikazuje „Nema veze sa serverom. Proveri vezu i pokušaj ponovo.”
+
+„Moj red” i detalj prijave posmatraju SQLite preko Drift toka. Za svaki nalog i adresu servera čuva se poslednji potvrđeni snimak sopstvenih prijava, sa položajima u redu i podacima o salonima, uslugama i frizerima potrebnim za prikaz. Ekrani prikazuju vreme poslednjeg uspešnog osvežavanja i stanje veze. Dok lokalno sačuvana prijava važi, isti nalog može da otvori poslednje podatke i posle ponovnog pokretanja bez veze. Lista salona, nova prijava i akcije osoblja traže vezu sa serverom da bi korisnik radio sa aktuelnim stanjem reda.
+
+Odjava, uključujući odjavu bez mreže, vraća na ekran za prijavu i briše lokalnu sesiju, snimak reda i istoriju odbijenih zahteva. Posle odjave bez mreže ekran za prijavu potvrđuje odjavu i objašnjava da se neposlata otkazivanja čuvaju do ponovne prijave na isti nalog uz dostupnu vezu. Istek sesije takođe čisti lokalne podatke prikaza. Zahtevi koji čekaju slanje ostaju vezani za prvobitni nalog i server, a drugi nalog ima svoj snimak i svoj red slanja.
+
+### Slanje otkazivanja i sukob
+
+Zahtev dobija `Idempotency-Key` pri upisu u SQLite i prikazuje se uz oznaku „Otkazivanje čeka slanje”. Dok je aplikacija aktivna, pokušaj se pokreće automatski pri učitavanju i kroz periodičnu proveru reda. Posle prekida veze, isteka vremena odgovora, HTTP 408, 429 ili serverske greške, slanje se ponavlja nakon 3, 10, 30 i zatim svakih 60 sekundi. Istek sesije čeka ponovnu prijavu istog korisnika. Trajno odbijen zahtev se uklanja iz slanja, a aplikacija čuva razlog i prikazuje ga i van detalja prijave, uključujući sledeće pokretanje sa istim nalogom.
+
+Server odlučuje prema stanju prijave u trenutku obrade. Ako je prijava još na čekanju i revizija odgovara, otkazivanje uspeva. Ako je frizer već pozvao klijenta, server vraća `409` sa razlogom i aktuelnom prijavom. Mobilni klijent prikaže taj status i razlog odbijanja. Ako je prijava već otkazana, drugo otkazivanje potvrđuje istu nameru bez dodatne promene. Server pamti ključ i ishod u PostgreSQL-u u istoj transakciji sa promenom reda. Ključ nema automatski rok isteka. Ponovljeni ključ sa istim zahtevom vraća sačuvan ishod, a promenjeno telo sa istim ključem dobija `409`.
+
+### Proba za odbranu
+
+1. Prijavi se kao Boris i otvori „Moj red”. Sačekaj uspešno osvežavanje. Zaustavi server sa `docker compose stop server`, pa ponovo pokreni Android i otvori listu i detalj. Proveri poslednje podatke, vreme osvežavanja i poruku o vezi. Za probu odjave, odjavi se dok server stoji i proveri obaveštenje na ekranu za prijavu. Vrati server sa `docker compose start --wait server` i prijavi se kao Filip.
+2. Na svežim demo podacima kao Boris otvori prijavu za farbanje u salonu Frizeraj Dorćol. Dok server stoji, potvrdi otkazivanje i ponovo pokreni Android. Proveri oznaku „Otkazivanje čeka slanje”. Vrati server i ostavi aplikaciju aktivnu dok se status promeni u „Otkazan”.
+3. Za odvojenu probu sukoba koristi sveže demo podatke. Prekini vezu samo na Androidu i zabeleži otkazivanje Borisove prijave za farbanje. U backoffice-u postavi Jelenu na „Radi”, tako da joj server dodeli Borisovu prijavu. Vrati vezu na Androidu. Na oba klijenta prikaži status „Pozvan”, a na telefonu i razlog odbijanja.
+4. U web backoffice-u učitaj red, zaustavi server i klikni „Osveži”. Proveri poruku o vezi, ponovo pokreni server i klikni „Pokušaj ponovo”.
+
+Provera prekida usred slanja je u `tools/kt3_cancellation_acceptance_test.dart`. Test pošalje zahtev stvarnom serveru, prekine HTTP odgovor posle upisa, ponovo otvori SQLite i proveri isti ključ i jednu promenu revizije. Isti fajl proverava i serverski odgovor na sukob između poziva i otkazivanja. Pokreni ga nad zasebnom, svežom probnom bazom jer testovi menjaju prijave:
+
+```powershell
+$env:API_PORT = '18083'
+$env:FRIZERAJ_TEST_URL = 'http://localhost:18083'
+docker compose -p frizeraj-kt3-test --env-file .env.example up --build --wait
+flutter test tools/kt3_cancellation_acceptance_test.dart
+docker compose -p frizeraj-kt3-test --env-file .env.example down --volumes
+Remove-Item Env:API_PORT, Env:FRIZERAJ_TEST_URL
+```
+
+Zajedničke Dart pakete `domain`, `use_cases` i `blocs` proveri komandom `dart test -p vm,chrome` iz foldera svakog paketa.
+
+### Najbliži saloni
+
+Na Androidu otvori „Saloni” i dodirni „Najbliži”. Posle dozvole, redosled se računa prema udaljenosti od lokacije uređaja do koordinata salona. U emulatoru možeš postaviti lokaciju u Zemunu (44.8452, 20.4099) i proveriti da se Salon Zemun pojavi prvi. Ako odbiješ dozvolu, probaj pretragu po adresi „Njegoševa” ili sortiranje po čekanju. Koordinate uređaja ostaju u memoriji aplikacije.
+
+Za probu na platformi bez Kotlin dodatka, iz foldera `apps/mobile`:
+
+```powershell
+flutter run -d chrome --dart-define=FRIZERAJ_FAKE=true
+```
+
+Flutter i Kotlin koriste ugovor iz `plugins/frizeraj_location/pigeons/location_api.dart`. Posle izmene ugovora pokreni `dart run pigeon --input pigeons/location_api.dart` iz foldera `plugins/frizeraj_location`.
+
+## KT2 — server i korisnici
+
+Klijent vidi svoje prijave, poziciju i zbirno stanje reda. Osoblje vidi i obrađuje prijave salona. Istovremene promene reda zaključavaju isti salon u bazi, nakon čega zajednički domen radi proveru i dodelu. Klijenti na zahtev osvežavaju podatke.
+
+Backoffice podržava izbor strelicama, `Ctrl+Enter` za početak i završetak usluge, `Ctrl+R` za osvežavanje i `Esc` za zatvaranje detalja. Sužavanje prozora menja tabelu u listu uz očuvan izbor.

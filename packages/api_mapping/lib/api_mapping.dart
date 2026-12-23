@@ -17,12 +17,15 @@ SalonDto salonToDto(Salon value) => SalonDto(
   weekdays: value.hours.weekdays.toList(),
   opensAtMinute: value.hours.opensAtMinute,
   closesAtMinute: value.hours.closesAtMinute,
+  latitude: value.location?.latitude,
+  longitude: value.location?.longitude,
 );
 
 Salon salonFromDto(SalonDto value) => Salon(
   id: SalonId(value.id),
   name: value.name,
   address: value.address,
+  location: GeoPoint.fromCoordinates(value.latitude, value.longitude),
   hours: OpeningHours(
     weekdays: value.weekdays,
     opensAtMinute: value.opensAtMinute,
@@ -136,6 +139,14 @@ ErrorDto errorToDto(DomainError error) {
     Forbidden() => ('forbidden', const <String, Object?>{}),
     NotFound() => ('not_found', const <String, Object?>{}),
     Conflict() => ('conflict', const <String, Object?>{}),
+    CancellationTooLate(:final entry) => (
+      'cancellation_too_late',
+      <String, Object?>{'entry': entryToDto(entry).toJson()},
+    ),
+    IdempotencyConflict() => (
+      'idempotency_conflict',
+      const <String, Object?>{},
+    ),
     InvalidNote(:final maxLength) => (
       'invalid_note',
       <String, Object?>{'maxLength': maxLength},
@@ -157,6 +168,10 @@ DomainError errorFromDto(ErrorDto value) => switch (value.code) {
   'forbidden' => const Forbidden(),
   'not_found' => const NotFound(),
   'conflict' => const Conflict(),
+  'cancellation_too_late' => CancellationTooLate(
+    entryFromDto(EntryDto.fromJson(jsonObject(value.details['entry']))),
+  ),
+  'idempotency_conflict' => const IdempotencyConflict(),
   'invalid_note' => InvalidNote(switch (value.details['maxLength']) {
     final int limit when limit > 0 => limit,
     _ => maxNoteLength,

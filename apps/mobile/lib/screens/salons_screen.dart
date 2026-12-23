@@ -11,7 +11,9 @@ import '../widgets/discovery_salon_card.dart';
 import '../widgets/mobile_scaffold.dart';
 
 class SalonsScreen extends StatefulWidget {
-  const SalonsScreen({super.key});
+  const SalonsScreen({super.key, required this.salonLocation});
+
+  final SalonLocation salonLocation;
 
   @override
   State<SalonsScreen> createState() => _SalonsScreenState();
@@ -19,7 +21,37 @@ class SalonsScreen extends StatefulWidget {
 
 class _SalonsScreenState extends State<SalonsScreen> {
   final _search = TextEditingController();
-  SalonSort _sort = SalonSort.nearest;
+  SalonSort? _sort;
+  LocationResult? _location;
+  bool _locating = false;
+
+  Future<void> _selectSort(SalonSort sort) async {
+    final requestLocation = sort == SalonSort.nearest && !_locating;
+    setState(() {
+      _sort = sort;
+      if (requestLocation) _locating = true;
+    });
+    if (!requestLocation) return;
+    final result = await widget.salonLocation.currentLocation();
+    if (!mounted) return;
+    setState(() {
+      _location = result;
+      _locating = false;
+    });
+  }
+
+  String? get _locationMessage {
+    if (_sort != SalonSort.nearest) return null;
+    if (_locating) return 'Tražimo tvoju lokaciju…';
+    return switch (_location) {
+      LocationFailure.permissionDenied => 'Dozvola za lokaciju je odbijena.',
+      LocationFailure.locationDisabled => 'Lokacija je isključena na uređaju.',
+      LocationFailure.unavailable => 'Trenutno ne možemo da očitamo lokaciju.',
+      LocationFailure.unsupported =>
+        'Sortiranje po lokaciji je dostupno na Androidu.',
+      _ => null,
+    };
+  }
 
   @override
   void dispose() {
@@ -114,7 +146,16 @@ class _SalonsScreenState extends State<SalonsScreen> {
     showAppBar: false,
     showDemoBadge: false,
     contentBuilder: (context, state, snapshot) {
-      final salons = discoverSalons(snapshot, _search.text, _sort);
+      final salons = discoverSalons(
+        snapshot,
+        _search.text,
+        _sort ?? SalonSort.nearest,
+        userLocation: switch (_location) {
+          LocationFound(:final point) => point,
+          _ => null,
+        },
+      );
+      final locationMessage = _locationMessage;
       final actor = context.read<QueueBloc>().actor;
       final hasNotification = snapshot.entries.any(
         (entry) =>
@@ -139,8 +180,19 @@ class _SalonsScreenState extends State<SalonsScreen> {
               searchController: _search,
               onSearch: (_) => setState(() {}),
               sort: _sort,
-              onSort: (value) => setState(() => _sort = value),
+              onSort: _selectSort,
             ),
+            if (locationMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    locationMessage,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
             const SizedBox(height: 22),
             if (salons.isEmpty)
               const Padding(

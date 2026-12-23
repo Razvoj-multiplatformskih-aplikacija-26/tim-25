@@ -27,11 +27,15 @@ final class RemoteTransport {
     String path, {
     Json? body,
     Map<String, String>? query,
+    String? idempotencyKey,
   }) async {
     try {
       final url = baseUrl.resolve(path).replace(queryParameters: query);
       final request = http.Request(method, url);
       request.headers['accept'] = 'application/json';
+      if (idempotencyKey != null) {
+        request.headers[idempotencyHeader] = idempotencyKey;
+      }
       if (token case final value?)
         request.headers['authorization'] = 'Bearer $value';
       if (csrf case final value? when method != 'GET') {
@@ -44,6 +48,12 @@ final class RemoteTransport {
       final response = await _send(request).timeout(const Duration(seconds: 8));
       if (response.statusCode == 401 && path != loginPath) {
         return const Failure(SessionExpired());
+      }
+      if (idempotencyKey != null &&
+          (response.statusCode == 408 ||
+              response.statusCode == 429 ||
+              response.statusCode >= 500)) {
+        return const Failure(RepositoryUnavailable());
       }
       final json = jsonObject(jsonDecode(utf8.decode(response.bodyBytes)));
       return response.statusCode >= 200 && response.statusCode < 300

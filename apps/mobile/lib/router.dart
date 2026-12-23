@@ -8,11 +8,17 @@ import 'screens/salon_detail_screen.dart';
 import 'screens/salons_screen.dart';
 import 'screens/profile_screen.dart';
 
-GoRouter createMobileRouter({String? initialLocation}) => GoRouter(
+GoRouter createMobileRouter({
+  String? initialLocation,
+  required SalonLocation salonLocation,
+}) => GoRouter(
   initialLocation: initialLocation,
   overridePlatformDefaultLocation: initialLocation != null,
   routes: [
-    GoRoute(path: '/', builder: (_, _) => const SalonsScreen()),
+    GoRoute(
+      path: '/',
+      builder: (_, _) => SalonsScreen(salonLocation: salonLocation),
+    ),
     GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen()),
     GoRoute(
       path: '/salons/:id',

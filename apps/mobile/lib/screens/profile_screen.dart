@@ -12,7 +12,7 @@ class ProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) => MobileScaffold(
     title: 'Profil',
     selectedIndex: 2,
-    contentBuilder: (context, state, snapshot) => ListView(
+    bodyBuilder: (context) => ListView(
       padding: const EdgeInsets.all(24),
       children: [
         const CircleAvatar(

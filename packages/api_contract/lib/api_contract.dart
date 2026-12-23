@@ -9,6 +9,7 @@ const logoutPath = '$apiPath/auth/logout';
 const queuePath = '$apiPath/queue';
 const entriesPath = '$queuePath/entries';
 const barbersPath = '$queuePath/barbers';
+const idempotencyHeader = 'idempotency-key';
 
 final class UserDto {
   const UserDto({required this.id, required this.name, required this.role});
@@ -82,6 +83,8 @@ final class SalonDto {
     required this.weekdays,
     required this.opensAtMinute,
     required this.closesAtMinute,
+    this.latitude,
+    this.longitude,
   });
 
   final String id;
@@ -90,6 +93,8 @@ final class SalonDto {
   final List<int> weekdays;
   final int opensAtMinute;
   final int closesAtMinute;
+  final double? latitude;
+  final double? longitude;
 
   factory SalonDto.fromJson(Json json) => SalonDto(
     id: json['id'] as String,
@@ -98,6 +103,8 @@ final class SalonDto {
     weekdays: List<int>.from(json['weekdays'] as List),
     opensAtMinute: json['opensAtMinute'] as int,
     closesAtMinute: json['closesAtMinute'] as int,
+    latitude: (json['latitude'] as num?)?.toDouble(),
+    longitude: (json['longitude'] as num?)?.toDouble(),
   );
 
   Json toJson() => {
@@ -107,6 +114,8 @@ final class SalonDto {
     'weekdays': weekdays,
     'opensAtMinute': opensAtMinute,
     'closesAtMinute': closesAtMinute,
+    if (latitude != null) 'latitude': latitude,
+    if (longitude != null) 'longitude': longitude,
   };
 }
 
